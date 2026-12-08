@@ -4,6 +4,7 @@ from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from fpdf import FPDF
 from pypdf import PdfReader
 
@@ -164,9 +165,104 @@ def _app_with_manual(problem):
         pdf.add_page()
         pdf.multi_cell(0, 5, text)
     at = AppTest.from_file(str(Path(__file__).parent.parent / "app.py"), default_timeout=60).run()
+    at.radio(key="source").set_value("העלאת PDF משלכם").run()
     at.text_area[0].input(problem)
     at.file_uploader[0].upload("manual.pdf", bytes(pdf.output()), "application/pdf").run()
     return at
+
+
+def _tiny_pdf(text):
+    pdf = FPDF()
+    pdf.set_font("Helvetica", size=10)
+    pdf.add_page()
+    pdf.multi_cell(0, 5, text)
+    return bytes(pdf.output())
+
+
+def test_sample_manuals_are_official_https_pdfs():
+    import manuals
+
+    entries = manuals.catalog()
+    assert [entry["label"] for entry in entries] == ["Mazda3 2015", "Mazda3 2018", "Toyota Corolla"]
+    official = ("https://www.mazdausa.com/", "https://www.mazda.ca/", "https://www.toyota.ca/")
+    for entry in entries:
+        assert entry["url"].startswith(official) and entry["url"].endswith(".pdf")
+        assert {"id", "make", "model", "year", "source"} <= entry.keys()
+
+
+def test_sample_manual_is_downloaded_once_and_cached(tmp_path, monkeypatch):
+    import manuals
+
+    downloads = []
+
+    class Response:
+        def __init__(self, data):
+            self.data = data
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def read(self, limit):
+            return self.data[:limit]
+
+    def urlopen(request, timeout):
+        downloads.append(request.full_url)
+        return Response(body)
+
+    monkeypatch.setattr(manuals.urllib.request, "urlopen", urlopen)
+    entry = {"id": "test-car", "url": "https://example.com/manual.pdf"}
+
+    body = _tiny_pdf("Engine oil warning light")
+    assert manuals.fetch(entry, tmp_path) == body
+    assert manuals.fetch(entry, tmp_path) == body  # second time from manuals_cache, no download
+    assert downloads == ["https://example.com/manual.pdf"] and (tmp_path / "test-car.pdf").exists()
+
+    body = b"<html>not found</html>"
+    with pytest.raises(ValueError, match="PDF"):
+        manuals.fetch({"id": "broken", "url": "https://example.com/x.pdf"}, tmp_path)
+    assert not (tmp_path / "broken.pdf").exists()  # a bad download is never cached
+    with pytest.raises(ValueError, match="https"):
+        manuals.fetch({"id": "plain", "url": "http://example.com/x.pdf"}, tmp_path)
+
+
+def test_choosing_a_sample_car_fills_details_and_diagnoses(monkeypatch):
+    import manuals
+    from streamlit.testing.v1 import AppTest
+
+    calls = _fake_gemini(monkeypatch)
+    fetched = []
+    monkeypatch.setattr(manuals, "fetch", lambda entry: fetched.append(entry["id"]) or _tiny_pdf(
+        "Engine oil warning light: low engine oil pressure."))
+
+    at = AppTest.from_file(str(Path(__file__).parent.parent / "app.py"), default_timeout=60).run()
+    at.selectbox(key="sample").set_value("Mazda3 2015").run()
+
+    assert not at.exception and fetched == ["mazda3-2015"]
+    assert [at.text_input(key=k).value for k in ("make", "car_model", "year")] == ["Mazda", "Mazda3", "2015"]
+    at.text_area[0].input("נדלקה נורת שמן בלוח").run()
+    at.button(key="diagnose").click().run()
+    assert not at.exception and at.session_state["result"]["report"].startswith("## דחיפות")
+    assert fetched == ["mazda3-2015"] and len(calls) == 1  # no second download on rerun
+
+
+def test_api_key_is_read_from_streamlit_secrets(monkeypatch):
+    import dotenv
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setattr(dotenv, "load_dotenv", lambda *args, **kwargs: False)  # as on Streamlit Cloud: no .env
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    path = str(Path(__file__).parent.parent / "app.py")
+
+    at = AppTest.from_file(path, default_timeout=60).run()
+    assert at.error and "GEMINI_API_KEY" in at.error[0].value  # no key anywhere: clear error
+
+    at = AppTest.from_file(path, default_timeout=60)
+    at.secrets["GEMINI_API_KEY"] = "secret-from-cloud"
+    at.run()
+    assert not at.error and not at.exception and at.button(key="diagnose")
 
 
 def test_report_shows_an_urgency_badge(monkeypatch):

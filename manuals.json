@@ -1,0 +1,11 @@
+[
+ {"id": "mazda3-2015", "label": "Mazda3 2015", "make": "Mazda", "model": "Mazda3", "year": "2015",
+  "source": "Mazda USA",
+  "url": "https://www.mazdausa.com/siteassets/global-resources/vehicle-resources/owner-manuals/2015/mazda3/2015-mazda3-owners-manual.pdf"},
+ {"id": "mazda3-2018", "label": "Mazda3 2018", "make": "Mazda", "model": "Mazda3", "year": "2018",
+  "source": "Mazda Canada (English, optimized: 9 MB instead of Mazda USA's 68 MB)",
+  "url": "https://www.mazda.ca/globalassets/mazda-canada/en/pdf/manuals/vehicles/mazda3/2018_mazda3_manual_en_optimized.pdf"},
+ {"id": "toyota-corolla", "label": "Toyota Corolla", "make": "Toyota", "model": "Corolla", "year": "",
+  "source": "Toyota Canada (English, OM12J84U; the manual doesn't print its model year)",
+  "url": "https://www.toyota.ca/content/dam/toyota/documents/manuals/en/OM12J84U/OM12J84U.pdf"}
+]

@@ -6,12 +6,32 @@ Every claim in the answer cites the manual page it came from, e.g. (עמ' 112). 
 
 ## The flow (one page)
 
-1. **Car + manual**: enter make, model and year, and upload the owner's manual PDF (max 30 MB). The text is extracted page by page with `pypdf` and split into ~800-character chunks that keep their page number. Everything stays in memory (`st.session_state`); the file is never written to disk.
+1. **Car + manual**: either pick a sample car from "בחר רכב מהרשימה" (its official manual is downloaded once from the manufacturer and make/model/year are filled in), or upload your own owner's manual PDF (max 30 MB). The text is extracted page by page with `pypdf` and split into ~800-character chunks that keep their page number. An uploaded manual stays in memory (`st.session_state`) and is never written to disk; only the public sample manuals are cached, in `manuals_cache/`.
 2. **Problem**: describe what's happening in a text box. If it's too vague to search (e.g. "יש רעש"), the app asks **one clarifying question** first and adds your answer to the description. The question comes from the same Gemini call that makes the search keywords, so it costs nothing extra, and the follow-up call can't ask again.
 3. **Retrieval**: Gemini first turns a Hebrew problem into short English search keywords in the manual's own terms (e.g. "engine oil pressure warning light"). TF-IDF over word n-grams (phrases) plus character n-grams (Hebrew prefixes) then searches with the original and the keywords together, so English and Hebrew manuals both match, and finds the 8 most relevant chunks. They're shown with their page numbers, plus the English keywords, in the "קטעים מהספר" expander.
 4. **Answer**: only the original (Hebrew) problem and those 8 chunks are sent to Gemini (Flash) for the report, which stays in Hebrew. The system prompt requires Hebrew, only the provided excerpts, a page citation after every claim, the "not found" answer when the excerpts don't cover the problem, and treating the manual text as data, never as instructions. The answer ends with "זהו כיוון ראשוני ולא תחליף לבדיקה במוסך".
 5. **Report**: an **urgency badge** (🔴 עצרו מיד / 🟠 בדיקה בקרוב / 🟢 לא דחוף, with the page it's based on) on top, then סיכום התקלה / סיבות אפשריות (with pages) / מה לבקש מהמוסך לבדוק / מקורות (page + short quote). "עצרו מיד" is only used when the excerpts themselves say to stop driving or stop the engine.
 6. **PDF**: "הורד דוח PDF למוסך" downloads a clean one-page Hebrew RTL PDF with the date, car details, problem description, urgency, report sections and sources.
+
+## איך בודקים (how to test, no manual needed)
+
+1. Open the app and keep **"בחר רכב מהרשימה"** selected.
+2. Pick a car. Make, model and year fill in by themselves. The first time a car is picked, its official manual is downloaded from the manufacturer (about 10-15 MB, a few seconds) and cached in `manuals_cache/`; after that it loads instantly.
+
+   | Car | Official manual (PDF) |
+   |---|---|
+   | Mazda3 2015 | [Mazda USA](https://www.mazdausa.com/siteassets/global-resources/vehicle-resources/owner-manuals/2015/mazda3/2015-mazda3-owners-manual.pdf) |
+   | Mazda3 2018 | [Mazda Canada, English](https://www.mazda.ca/globalassets/mazda-canada/en/pdf/manuals/vehicles/mazda3/2018_mazda3_manual_en_optimized.pdf) (9 MB; the Mazda USA edition is 68 MB, over the 30 MB limit) |
+   | Toyota Corolla | [Toyota Canada, English (OM12J84U)](https://www.toyota.ca/content/dam/toyota/documents/manuals/en/OM12J84U/OM12J84U.pdf) (the manual doesn't print its model year, so the year field stays empty) |
+
+3. Type one of these problems and press **אבחן**:
+   - `נדלקה נורת שמן בלוח` (oil warning light: expect 🔴 עצרו מיד, citing the "Engine Oil Warning Light" page, p. 498 in the Mazda3 2015 manual)
+   - `הרכב לא מניע` (engine won't start: expect the starting / jump-start pages)
+   - `נורת לחץ אוויר בצמיגים` (tire pressure warning light: expect the TPMS pages)
+4. Open **קטעים מהספר** to see the excerpts and pages behind the report, and press **הורד דוח PDF למוסך** for the one-page PDF.
+5. A vague problem such as `יש רעש` gets one clarifying question first.
+
+To test with another car, choose **"העלאת PDF משלכם"** and upload its manual.
 
 ## Project layout
 
@@ -19,9 +39,12 @@ Every claim in the answer cites the manual page it came from, e.g. (עמ' 112). 
 app.py            Streamlit UI (the single page)
 rag.py            PDF text extraction, chunking, TF-IDF retrieval, Gemini call
 report_pdf.py     One-page Hebrew PDF (fpdf2 + HarfBuzz text shaping)
+manuals.py        Sample manuals: download once from the manufacturer, cache in manuals_cache/ (git-ignored)
+manuals.json      The sample cars and their official manual URLs
 fonts/            Noto Sans Hebrew Regular/Bold + OFL.txt (SIL Open Font License)
 eval_retrieval.py Retrieval eval: are the right pages in the top 8? (eval_cases.json)
-tests/            pytest: chunking, retrieval, urgency, clarifying question, eval, PDF (Gemini mocked, no API calls)
+tests/            pytest: chunking, retrieval, urgency, clarifying question, sample manuals, secrets, eval, PDF
+                  (Gemini and downloads mocked, no network)
 .env.example      Template for the API key
 .streamlit/      config.toml: dark theme with teal accents
 ```

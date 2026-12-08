@@ -6,3 +6,7 @@ __pycache__/
 
 # Eval keyword cache (local only)
 .eval_keywords.json
+
+# Sample manuals downloaded from the manufacturers (never commit PDFs)
+manuals_cache/
+*.pdf

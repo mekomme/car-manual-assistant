@@ -7,6 +7,7 @@ from pathlib import Path
 import streamlit as st
 from dotenv import load_dotenv
 
+import manuals
 import rag
 from report_pdf import build_pdf
 
@@ -133,28 +134,54 @@ if not api_key:
     st.error("חסר מפתח API: הגדירו GEMINI_API_KEY בקובץ ‎.env (בהרצה מקומית) או ב-Secrets של Streamlit Cloud.")
     st.stop()
 
-with st.container(key="inputs"):
-    # 1. Car details and the manual (kept in memory only, never written to disk)
-    col_make, col_model, col_year = st.columns(3)
-    make = col_make.text_input("יצרן", placeholder="Toyota")
-    car_model = col_model.text_input("דגם", placeholder="Corolla")
-    year = col_year.text_input("שנה", placeholder="2018")
-    manual = st.file_uploader(f"ספר הרכב (PDF, עד {MAX_MB}MB)", type="pdf", max_upload_size=MAX_MB)
+FROM_LIST, FROM_UPLOAD = "בחר רכב מהרשימה", "העלאת PDF משלכם"
+SAMPLES = {entry["label"]: entry for entry in manuals.catalog()}
 
-    if manual and st.session_state.get("file_id") != manual.file_id:
-        if manual.size > MAX_MB * 1024 * 1024:
+
+def fill_car_details() -> None:
+    """Selecting a sample car fills make, model and year (runs before the widgets are drawn)."""
+    if entry := SAMPLES.get(st.session_state.get("sample")):
+        st.session_state.update(make=entry["make"], car_model=entry["model"], year=entry["year"])
+
+
+with st.container(key="inputs"):
+    # 1. The manual: an official sample (downloaded once, cached) or your own upload (memory only, never on disk)
+    source = st.radio("ספר הרכב", (FROM_LIST, FROM_UPLOAD), horizontal=True, key="source")
+    manual = entry = None
+    if source == FROM_LIST:
+        entry = SAMPLES.get(st.selectbox(FROM_LIST, list(SAMPLES), index=None, placeholder="בחרו רכב...",
+                                         key="sample", on_change=fill_car_details))
+        if entry:
+            st.caption(f"ספר רכב רשמי מאתר היצרן ({entry['source']}): {entry['url']}")
+        manual_id = f"sample:{entry['id']}" if entry else None
+    else:
+        manual = st.file_uploader(f"ספר הרכב (PDF, עד {MAX_MB}MB)", type="pdf", max_upload_size=MAX_MB)
+        manual_id = manual.file_id if manual else None
+    col_make, col_model, col_year = st.columns(3)
+    make = col_make.text_input("יצרן", placeholder="Toyota", key="make")
+    car_model = col_model.text_input("דגם", placeholder="Corolla", key="car_model")
+    year = col_year.text_input("שנה", placeholder="2018", key="year")
+
+    if manual_id and st.session_state.get("file_id") != manual_id:
+        if manual and manual.size > MAX_MB * 1024 * 1024:
             st.error(f"הקובץ גדול מ-{MAX_MB}MB.")
             st.stop()
-        with st.spinner("קורא את ספר הרכב..."):
+        with st.spinner("מוריד את ספר הרכב מאתר היצרן (פעם אחת בלבד) וקורא אותו..." if entry else "קורא את ספר הרכב..."):
             try:
-                chunks = rag.chunk_pages(rag.extract_pages(manual.getvalue()))
+                pdf_bytes = manuals.fetch(entry) if entry else manual.getvalue()
+            except Exception:
+                st.error("לא הצלחתי להוריד את ספר הרכב מאתר היצרן. נסו שוב מאוחר יותר, או העלו PDF משלכם.")
+                st.stop()
+            try:
+                chunks = rag.chunk_pages(rag.extract_pages(pdf_bytes))
             except Exception:
                 chunks = []
         if not chunks:
             st.error("לא הצלחתי לקרוא טקסט מהקובץ (ייתכן שהוא סרוק, פגום או מוגן בסיסמה).")
             st.stop()
-        st.session_state.update(file_id=manual.file_id, chunks=chunks, index=rag.build_index(chunks), result=None,
+        st.session_state.update(file_id=manual_id, chunks=chunks, index=rag.build_index(chunks), result=None,
                                 clarify=None)
+    manual_ready = bool(manual_id) and st.session_state.get("file_id") == manual_id
 
     # 2. The problem
     problem = st.text_area("תארו את התקלה", placeholder="למשל: נורית הבלמים דולקת ונשמעת חריקה בזמן בלימה")
@@ -186,11 +213,11 @@ def diagnose(problem_text: str, allow_question: bool) -> None:
 
 # 3-4. Keywords, retrieval and the report. A vague problem gets one clarifying question first.
 if st.button("אבחן", key="diagnose", type="primary", icon="🔍", width="stretch",
-             disabled=not (manual and problem.strip())):
+             disabled=not (manual_ready and problem.strip())):
     diagnose(problem, allow_question=True)
 
 clarify = st.session_state.get("clarify")
-if manual and clarify:
+if manual_ready and clarify:
     with st.container(key="clarify"):
         st.html("<div class='card-title'><span class='card-icon'>💬</span>שאלת הבהרה</div>"
                 f"<p>{html.escape(clarify['question'], quote=False)}</p>")
@@ -200,7 +227,7 @@ if manual and clarify:
 
 # 5-6. Report cards, the PDF for the garage, and the excerpts behind them
 result = st.session_state.get("result")
-if manual and result:
+if manual_ready and result:
     st.html("<div class='section-title'>תוצאות האבחון</div>")
     st.html(report_cards(result["report"]))
     st.html(f"<div class='note'>ℹ️ {rag.DISCLAIMER}</div>")
