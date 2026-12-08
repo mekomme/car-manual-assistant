@@ -1,0 +1,12 @@
+[
+ {"problem": "נדלקה נורת שמן בלוח", "pattern": "engine oil warning light|low engine oil pressure"},
+ {"problem": "נורת הבלמים האדומה דולקת בלוח השעונים", "pattern": "brake system warning light"},
+ {"problem": "נדלקה נורה של לחץ אוויר בצמיגים", "pattern": "tire pressure monitoring system warning light|TPMS warning light"},
+ {"problem": "המנוע מתחמם ומחוג החום עולה", "pattern": "overheating"},
+ {"problem": "הרכב לא מניע ושומעים קליקים כשמסובבים את המפתח", "pattern": "engine does not start|emergency starting|jump.?start"},
+ {"problem": "נורת המצבר נדלקה בזמן נסיעה", "pattern": "charging system warning light"},
+ {"problem": "נורת בדיקת מנוע צהובה דולקת", "pattern": "check engine light"},
+ {"problem": "נורת כרית האוויר לא נכבית", "pattern": "air ?bag.{0,40}warning light"},
+ {"problem": "הגה כבד פתאום", "pattern": "power steering malfunction indication|power steering"},
+ {"problem": "פנצ'ר בגלגל, איך מחליפים", "pattern": "changing a flat tire|flat tire"}
+]

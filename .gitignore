@@ -3,3 +3,6 @@
 .venv/
 __pycache__/
 .pytest_cache/
+
+# Eval keyword cache (local only)
+.eval_keywords.json

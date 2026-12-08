@@ -41,8 +41,16 @@ CSS = """<style>
   color: #5EEAD4; background: rgba(20,184,166,.14); border: 1px solid rgba(20,184,166,.38); }
 .note { color: #94A3B8; font-size: .9rem; text-align: center; margin: 6px 0 14px; }
 .excerpt { margin: 8px 0; line-height: 1.7; }
+.urgency { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 6px; padding: 3px 12px;
+  border-radius: 999px; font-size: .85rem; font-weight: 700; white-space: nowrap; }
+.u-high { color: #FCA5A5; background: rgba(239,68,68,.15); border: 1px solid rgba(239,68,68,.5); }
+.u-medium { color: #FDBA74; background: rgba(249,115,22,.15); border: 1px solid rgba(249,115,22,.5); }
+.u-low { color: #86EFAC; background: rgba(34,197,94,.15); border: 1px solid rgba(34,197,94,.5); }
+.st-key-clarify { background: #161D26; border: 1px solid rgba(20,184,166,.5); border-radius: 16px; padding: 16px 20px; }
+.st-key-clarify p { margin: 4px 0 0; font-size: 1.05rem; }
 </style>"""
 SECTION_ICONS = {"סיכום": "🔎", "סיבות": "⚠️", "מוסך": "🔧", "מקורות": "📖"}
+URGENCY_STYLE = dict(zip(rag.URGENCY_LEVELS, (("u-high", "🔴"), ("u-medium", "🟠"), ("u-low", "🟢"))))
 
 
 def get_api_key() -> str | None:
@@ -85,16 +93,28 @@ def body_html(body: str) -> str:
     return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", "".join(out))
 
 
+def urgency_badge(report: str) -> str:
+    """Colored badge for the report's urgency level, with the pages it is based on."""
+    level = rag.urgency(report)
+    if not level:
+        return ""
+    section = re.search(r"^#*\s*דחיפות\s*:?(.*?)(?=^#|\Z)", report, re.M | re.S)
+    pages = "".join(cite(p) for p in re.findall(r"עמ'\s*(\d+)", section.group(1)))
+    css, icon = URGENCY_STYLE[level]
+    return f"<span class='urgency {css}'>{icon} {level}{pages}</span>"
+
+
 def report_cards(report: str) -> str:
-    """One card per "## " section of the report."""
+    """One card per "## " section of the report. The urgency section becomes a badge on the summary card."""
     parts = re.split(r"^#+\s*(.+?)\s*$", report.replace(rag.DISCLAIMER, "").strip(), flags=re.M)
     sections = ([("סיכום התקלה", parts[0])] if parts[0].strip() else []) + list(zip(parts[1::2], parts[2::2]))
-    cards = []
-    for title, body in sections:
+    sections = [(title, body) for title, body in sections if "דחיפות" not in title]
+    badge, cards = urgency_badge(report), []
+    for n, (title, body) in enumerate(sections):
         icon = next((icon for word, icon in SECTION_ICONS.items() if word in title), "📄")
         cards.append(
             f"<div class='card'><div class='card-title'><span class='card-icon'>{icon}</span>"
-            f"{html.escape(title)}</div>{body_html(body)}</div>"
+            f"{html.escape(title)}{badge if n == 0 else ''}</div>{body_html(body)}</div>"
         )
     return "".join(cards)
 
@@ -133,27 +153,50 @@ with st.container(key="inputs"):
         if not chunks:
             st.error("לא הצלחתי לקרוא טקסט מהקובץ (ייתכן שהוא סרוק, פגום או מוגן בסיסמה).")
             st.stop()
-        st.session_state.update(file_id=manual.file_id, chunks=chunks, index=rag.build_index(chunks), result=None)
+        st.session_state.update(file_id=manual.file_id, chunks=chunks, index=rag.build_index(chunks), result=None,
+                                clarify=None)
 
     # 2. The problem
     problem = st.text_area("תארו את התקלה", placeholder="למשל: נורית הבלמים דולקת ונשמעת חריקה בזמן בלימה")
 
-# 3-4. Translate the problem to English, retrieve the top excerpts, and ask Gemini about them only (report in Hebrew)
-if st.button("אבחן", key="diagnose", type="primary", icon="🔍", width="stretch",
-             disabled=not (manual and problem.strip())):
+
+def diagnose(problem_text: str, allow_question: bool) -> None:
+    """English keywords (or one clarifying question), top excerpts, then a Hebrew report from those excerpts only."""
     with st.spinner("מאבחן: מתרגם את התיאור, מחפש בספר הרכב וכותב דוח..."):
         try:
-            english = rag.translate_to_english(api_key, problem)
-            query = rag.search_query(problem, english)
-            hits = rag.search(st.session_state["index"], st.session_state["chunks"], query)
-            if os.getenv("RAG_DEBUG") == "1":  # console only: keywords + chunk ids/pages/scores, no manual text
-                print(rag.retrieval_log(english, hits), flush=True)
-            report = rag.ask_gemini(api_key, problem, hits)
+            english, question = rag.keywords_or_question(api_key, problem_text, allow_question)
+            if not question:
+                query = rag.search_query(problem_text, english)
+                hits = rag.search(st.session_state["index"], st.session_state["chunks"], query)
+                if os.getenv("RAG_DEBUG") == "1":  # console only: keywords + chunk ids/pages/scores, no manual text
+                    print(rag.retrieval_log(english, hits), flush=True)
+                report = rag.ask_gemini(api_key, problem_text, hits)
         except Exception as error:
             st.error(f"הפנייה ל-Gemini נכשלה: {str(error).replace(api_key, '***')}")
             st.stop()
+    if question:  # too vague: ask once, then diagnose with the answer
+        st.session_state.pop("clarify_answer", None)  # empty answer box for the new question
+        st.session_state.update(clarify={"problem": problem_text, "question": question}, result=None)
+        st.rerun()
     car = " ".join(part.strip() for part in (make, car_model, year) if part.strip()) or "לא צוין"
-    st.session_state.result = {"english": english, "hits": hits, "report": report, "pdf": build_pdf(car, problem, report)}
+    pdf = build_pdf(car, problem_text, report)
+    st.session_state.update(result={"english": english, "hits": hits, "report": report, "pdf": pdf}, clarify=None)
+    st.rerun()
+
+
+# 3-4. Keywords, retrieval and the report. A vague problem gets one clarifying question first.
+if st.button("אבחן", key="diagnose", type="primary", icon="🔍", width="stretch",
+             disabled=not (manual and problem.strip())):
+    diagnose(problem, allow_question=True)
+
+clarify = st.session_state.get("clarify")
+if manual and clarify:
+    with st.container(key="clarify"):
+        st.html("<div class='card-title'><span class='card-icon'>💬</span>שאלת הבהרה</div>"
+                f"<p>{html.escape(clarify['question'], quote=False)}</p>")
+        answer = st.text_input("התשובה שלכם", key="clarify_answer")
+        if st.button("המשך לאבחון", key="clarify_go", type="primary", width="stretch", disabled=not answer.strip()):
+            diagnose(f"{clarify['problem']}\n{clarify['question']} {answer.strip()}", allow_question=False)
 
 # 5-6. Report cards, the PDF for the garage, and the excerpts behind them
 result = st.session_state.get("result")

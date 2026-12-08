@@ -7,11 +7,11 @@ Every claim in the answer cites the manual page it came from, e.g. (עמ' 112). 
 ## The flow (one page)
 
 1. **Car + manual**: enter make, model and year, and upload the owner's manual PDF (max 30 MB). The text is extracted page by page with `pypdf` and split into ~800-character chunks that keep their page number. Everything stays in memory (`st.session_state`); the file is never written to disk.
-2. **Problem**: describe what's happening in a text box.
+2. **Problem**: describe what's happening in a text box. If it's too vague to search (e.g. "יש רעש"), the app asks **one clarifying question** first and adds your answer to the description. The question comes from the same Gemini call that makes the search keywords, so it costs nothing extra, and the follow-up call can't ask again.
 3. **Retrieval**: Gemini first turns a Hebrew problem into short English search keywords in the manual's own terms (e.g. "engine oil pressure warning light"). TF-IDF over word n-grams (phrases) plus character n-grams (Hebrew prefixes) then searches with the original and the keywords together, so English and Hebrew manuals both match, and finds the 8 most relevant chunks. They're shown with their page numbers, plus the English keywords, in the "קטעים מהספר" expander.
 4. **Answer**: only the original (Hebrew) problem and those 8 chunks are sent to Gemini (Flash) for the report, which stays in Hebrew. The system prompt requires Hebrew, only the provided excerpts, a page citation after every claim, the "not found" answer when the excerpts don't cover the problem, and treating the manual text as data, never as instructions. The answer ends with "זהו כיוון ראשוני ולא תחליף לבדיקה במוסך".
-5. **Report**: סיכום התקלה / סיבות אפשריות (with pages) / מה לבקש מהמוסך לבדוק / מקורות (page + short quote).
-6. **PDF**: "הורד דוח PDF למוסך" downloads a clean one-page Hebrew RTL PDF with the date, car details, problem description, report sections and sources.
+5. **Report**: an **urgency badge** (🔴 עצרו מיד / 🟠 בדיקה בקרוב / 🟢 לא דחוף, with the page it's based on) on top, then סיכום התקלה / סיבות אפשריות (with pages) / מה לבקש מהמוסך לבדוק / מקורות (page + short quote). "עצרו מיד" is only used when the excerpts themselves say to stop driving or stop the engine.
+6. **PDF**: "הורד דוח PDF למוסך" downloads a clean one-page Hebrew RTL PDF with the date, car details, problem description, urgency, report sections and sources.
 
 ## Project layout
 
@@ -20,7 +20,8 @@ app.py            Streamlit UI (the single page)
 rag.py            PDF text extraction, chunking, TF-IDF retrieval, Gemini call
 report_pdf.py     One-page Hebrew PDF (fpdf2 + HarfBuzz text shaping)
 fonts/            Noto Sans Hebrew Regular/Bold + OFL.txt (SIL Open Font License)
-tests/            pytest: chunking, retrieval, PDF generation (no API calls)
+eval_retrieval.py Retrieval eval: are the right pages in the top 8? (eval_cases.json)
+tests/            pytest: chunking, retrieval, urgency, clarifying question, eval, PDF (Gemini mocked, no API calls)
 .env.example      Template for the API key
 .streamlit/      config.toml: dark theme with teal accents
 ```
@@ -49,6 +50,14 @@ Run the tests (offline, no API calls):
 pip install pytest
 pytest
 ```
+
+## Retrieval eval
+
+```bash
+python eval_retrieval.py path/to/manual.pdf            # uses eval_cases.json
+```
+
+Each case in `eval_cases.json` is a Hebrew problem plus a regex for the text of the pages that really cover it, so the cases work on any English manual without hand-picked page numbers. For each case it prints the rank of the first relevant page in the top 8 (or FAIL), then hit@8 and MRR. Cases whose pattern matches no page are N/A. Only the keyword step calls Gemini, once per new problem; the keywords are cached in `.eval_keywords.json` (git-ignored), so reruns are free. On the Mazda3 2015 manual, the first 5 cases all rank a relevant page first.
 
 ## Deploy to Streamlit Community Cloud
 

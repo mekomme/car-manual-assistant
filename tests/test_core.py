@@ -1,6 +1,7 @@
 """Chunking, retrieval and PDF generation. No network and no API calls."""
 from datetime import date
 from io import BytesIO
+from pathlib import Path
 from types import SimpleNamespace
 
 from fpdf import FPDF
@@ -121,14 +122,93 @@ def test_gemini_client_stays_open_across_calls(monkeypatch):
     monkeypatch.setattr(genai, "Client", FakeClient)
     rag._client.cache_clear()
     try:
-        english = rag.translate_to_english("test-key", "הרכב לא מניע")
+        english, question = rag.keywords_or_question("test-key", "הרכב לא מניע")
         report = rag.ask_gemini("test-key", "הרכב לא מניע", [{"page": 2, "text": "battery"}])
     finally:
         rag._client.cache_clear()
 
-    assert english == "The car won't start"
+    assert english == "The car won't start" and question is None
     assert report.startswith("## סיכום התקלה") and report.endswith(rag.DISCLAIMER)
     assert len(transports) == 1  # one client, reused for both calls
+
+
+def test_urgency_level_is_read_from_the_report():
+    assert rag.urgency("## דחיפות\nעצרו מיד (עמ' 498)\n\n## סיכום התקלה\nלחץ שמן נמוך") == "עצרו מיד"
+    assert rag.urgency("## דחיפות\nבדיקה בקרוב\n## סיכום התקלה\nלא דחוף לפי ...") == "בדיקה בקרוב"  # only its section
+    assert rag.urgency("## דחיפות\nלא דחוף (עמ' 12), ולא עצרו מיד") == "לא דחוף"  # the first level named wins
+    assert rag.urgency("## סיכום התקלה\nעצרו מיד") is None  # no urgency section -> no badge
+
+
+def _fake_gemini(monkeypatch, question=None):
+    """Mock both Gemini steps. Records every (problem, allow_question) the keyword step gets."""
+    calls = []
+
+    def keywords_or_question(api_key, problem, allow_question=True):
+        calls.append((problem, allow_question))
+        return (None, question) if question and allow_question else ("engine oil pressure warning light", None)
+
+    report = ("## דחיפות\nעצרו מיד (עמ' 2)\n\n## סיכום התקלה\nלחץ שמן נמוך (עמ' 2).\n\n"
+              "## מקורות\n- עמ' 2: \"low engine oil pressure\"\n\n" + rag.DISCLAIMER)
+    monkeypatch.setattr(rag, "keywords_or_question", keywords_or_question)
+    monkeypatch.setattr(rag, "ask_gemini", lambda api_key, problem, hits: report)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    return calls
+
+
+def _app_with_manual(problem):
+    from streamlit.testing.v1 import AppTest
+
+    pdf = FPDF()
+    pdf.set_font("Helvetica", size=10)
+    for text in ("Wiper blades: lift the wiper arm.", "Engine oil warning light: low engine oil pressure."):
+        pdf.add_page()
+        pdf.multi_cell(0, 5, text)
+    at = AppTest.from_file(str(Path(__file__).parent.parent / "app.py"), default_timeout=60).run()
+    at.text_area[0].input(problem)
+    at.file_uploader[0].upload("manual.pdf", bytes(pdf.output()), "application/pdf").run()
+    return at
+
+
+def test_report_shows_an_urgency_badge(monkeypatch):
+    calls = _fake_gemini(monkeypatch)
+    at = _app_with_manual("נדלקה נורת שמן בלוח").button(key="diagnose").click().run()
+
+    html = "".join(str(element.proto) for element in at.get("html"))
+    assert not at.exception and calls == [("נדלקה נורת שמן בלוח", True)]
+    assert "u-high" in html and "עצרו מיד" in html
+    assert "card-title'><span class='card-icon'>📄</span>דחיפות" not in html  # a badge, not its own card
+    assert at.session_state["result"]["hits"][0]["page"] == 2
+
+
+def test_vague_problem_gets_one_clarifying_question(monkeypatch):
+    calls = _fake_gemini(monkeypatch, question="איזה רעש, ומתי הוא נשמע?")
+    at = _app_with_manual("יש רעש").button(key="diagnose").click().run()
+
+    assert not at.exception and at.session_state["clarify"]["question"] == "איזה רעש, ומתי הוא נשמע?"
+    assert not at.session_state["result"]  # no report yet: the question comes first
+
+    at.text_input(key="clarify_answer").input("חריקה בזמן בלימה").run()
+    at.button(key="clarify_go").click().run()
+
+    assert not at.exception and at.session_state["result"]["report"].startswith("## דחיפות")
+    assert not at.session_state["clarify"]
+    # The answer is added to the problem, and the second call may not ask again
+    assert calls[1] == ("יש רעש\nאיזה רעש, ומתי הוא נשמע? חריקה בזמן בלימה", False) and len(calls) == 2
+
+
+def test_eval_reports_rank_of_the_first_relevant_page():
+    from eval_retrieval import evaluate
+
+    pages = [(1, "Wiper blades: lift the wiper arm."), (2, "Dashboard lights dial."),
+             (3, "Engine Oil Warning Light: low engine oil pressure, stop the engine.")]
+    cases = [{"problem": "נדלקה נורת שמן", "pattern": "low engine oil pressure"},
+             {"problem": "נורת כרית אוויר", "pattern": "air ?bag"}]  # not in this manual
+
+    rows = evaluate(pages, cases, {"נדלקה נורת שמן": "engine oil pressure warning light",
+                                   "נורת כרית אוויר": "airbag warning light"}.get)
+
+    assert rows[0]["rank"] == 1 and rows[0]["found"] == [3] and rows[0]["relevant"] == 1
+    assert rows[1]["rank"] is None and rows[1]["relevant"] == 0
 
 
 def test_pdf_is_a_single_hebrew_page():
