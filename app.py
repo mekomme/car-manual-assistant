@@ -146,6 +146,8 @@ if st.button("אבחן", key="diagnose", type="primary", icon="🔍", width="str
             english = rag.translate_to_english(api_key, problem)
             query = rag.search_query(problem, english)
             hits = rag.search(st.session_state["index"], st.session_state["chunks"], query)
+            if os.getenv("RAG_DEBUG") == "1":  # console only: keywords + chunk ids/pages/scores, no manual text
+                print(rag.retrieval_log(english, hits), flush=True)
             report = rag.ask_gemini(api_key, problem, hits)
         except Exception as error:
             st.error(f"הפנייה ל-Gemini נכשלה: {str(error).replace(api_key, '***')}")

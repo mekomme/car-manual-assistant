@@ -21,6 +21,7 @@ def test_chunking_keeps_page_numbers_and_size():
     chunks = rag.chunk_pages(pages)
 
     assert [number for number, _ in pages] == [1, 2]
+    assert [chunk["id"] for chunk in chunks] == list(range(len(chunks)))
     assert len(chunks) > 2 and all(len(chunk["text"]) <= rag.CHUNK_CHARS for chunk in chunks)
     assert all(chunk["page"] == (1 if "brakes" in chunk["text"] else 2) for chunk in chunks)
     assert sum(chunk["text"].split().count("brakes") for chunk in chunks) == 300  # no words lost
@@ -51,6 +52,43 @@ def test_retrieval_ranks_the_relevant_page_first():
     assert rag.search(rag.build_index(english_manual), english_manual, query)[0]["page"] == 63
     assert rag.search_query("engine won't start", "engine won't start") == "engine won't start"
     assert rag.has_hebrew(problem) and not rag.has_hebrew("engine won't start")
+
+
+def test_oil_warning_light_is_found_in_a_fake_manual():
+    # Look-alikes that beat the real page in the Mazda3 2015 manual: dashboard lights, oil changes, other warning lights
+    fake_manual = [
+        (20, "Dashboard illumination: turn the dashboard lights and the instrument panel illumination up or down "
+             "with the dial. The dashboard light dims when the headlights are on."),
+        (31, "Engine oil: check the engine oil level with the dipstick and add engine oil if the level is low. "
+             "Change the engine oil and the oil filter every 12 months."),
+        (42, "Tire pressure warning light: if the tire pressure warning light comes on, check the pressure of all tires."),
+        (55, "Engine Oil Warning Light: this warning light indicates low engine oil pressure. "
+             "Stop the engine immediately and check the engine oil level."),
+        (60, "Seat belt warning light: the warning light reminds the driver and the passenger to fasten the seat belts."),
+        (70, "Brake system warning light: the brake warning light comes on when the parking brake is applied."),
+        (80, "Interior lights: the overhead light and the map lights turn on when a door is opened."),
+        (90, "Headlights: the light switch turns the headlights and the parking lights on and off."),
+        (95, "Fuel: the low fuel warning light comes on when little fuel remains in the tank."),
+        (99, "Washer fluid: open the hood and fill the washer fluid reservoir."),
+    ]
+    chunks = rag.chunk_pages(fake_manual)
+    query = rag.search_query("נדלקה נורת שמן בלוח", "engine oil pressure warning light")  # keywords, as Gemini returns them
+
+    hits = rag.search(rag.build_index(chunks), chunks, query)
+
+    assert hits[0]["page"] == 55
+    assert len(hits) == rag.TOP_K == 8
+    assert all({"id", "page", "score"} <= hit.keys() for hit in hits)
+
+    # Word n-grams reward the phrase: the same words scrambled must score lower (character n-grams alone tie them)
+    phrase = rag.chunk_pages([(1, "low engine oil pressure warning light"), (2, "light warning pressure oil engine low")])
+    ranked = rag.search(rag.build_index(phrase), phrase, "engine oil pressure warning light")
+    assert ranked[0]["page"] == 1 and ranked[0]["score"] > ranked[1]["score"]
+
+    # The debug line has the keywords and chunk ids/pages, never manual text
+    log = rag.retrieval_log("engine oil pressure warning light", hits)
+    assert "p55" in log and f"#{hits[0]['id']}" in log
+    assert not any(text.split(":")[0] in log for _, text in fake_manual)
 
 
 def test_gemini_client_stays_open_across_calls(monkeypatch):

@@ -8,8 +8,8 @@ Every claim in the answer cites the manual page it came from, e.g. (עמ' 112). 
 
 1. **Car + manual**: enter make, model and year, and upload the owner's manual PDF (max 30 MB). The text is extracted page by page with `pypdf` and split into ~800-character chunks that keep their page number. Everything stays in memory (`st.session_state`); the file is never written to disk.
 2. **Problem**: describe what's happening in a text box.
-3. **Retrieval**: a Hebrew problem is first translated to English by Gemini. TF-IDF then searches with the original and the translation together, so English and Hebrew manuals both match, and finds the 5 most relevant chunks. They're shown with their page numbers, plus the English search text, in the "קטעים מהספר" expander.
-4. **Answer**: only the original (Hebrew) problem and those 5 chunks are sent to Gemini (Flash) for the report, which stays in Hebrew. The system prompt requires Hebrew, only the provided excerpts, a page citation after every claim, the "not found" answer when the excerpts don't cover the problem, and treating the manual text as data, never as instructions. The answer ends with "זהו כיוון ראשוני ולא תחליף לבדיקה במוסך".
+3. **Retrieval**: Gemini first turns a Hebrew problem into short English search keywords in the manual's own terms (e.g. "engine oil pressure warning light"). TF-IDF over word n-grams (phrases) plus character n-grams (Hebrew prefixes) then searches with the original and the keywords together, so English and Hebrew manuals both match, and finds the 8 most relevant chunks. They're shown with their page numbers, plus the English keywords, in the "קטעים מהספר" expander.
+4. **Answer**: only the original (Hebrew) problem and those 8 chunks are sent to Gemini (Flash) for the report, which stays in Hebrew. The system prompt requires Hebrew, only the provided excerpts, a page citation after every claim, the "not found" answer when the excerpts don't cover the problem, and treating the manual text as data, never as instructions. The answer ends with "זהו כיוון ראשוני ולא תחליף לבדיקה במוסך".
 5. **Report**: סיכום התקלה / סיבות אפשריות (with pages) / מה לבקש מהמוסך לבדוק / מקורות (page + short quote).
 6. **PDF**: "הורד דוח PDF למוסך" downloads a clean one-page Hebrew RTL PDF with the date, car details, problem description, report sections and sources.
 
@@ -40,6 +40,8 @@ streamlit run app.py
 ```
 
 If the key is missing, the app shows a clear error and stops.
+
+To debug retrieval, start it with `RAG_DEBUG=1` (or set it in `.env`): each diagnosis then prints the English keywords and the top chunk ids, pages and scores to the console. Manual text is never printed.
 
 Run the tests (offline, no API calls):
 
@@ -79,15 +81,15 @@ _Screenshot coming soon: save it as `docs/report-pdf.png` and uncomment the line
 
 - The API key comes only from `.env` (local) or Streamlit secrets (cloud). It's never logged, and it's masked out of any error message shown on screen.
 - The uploaded manual is held in memory only. It's never saved to disk and never logged.
-- Only the problem description (once for translation, once with the 5 retrieved excerpts for the report) is sent to Gemini. The car details stay in the app and the PDF.
+- Only the problem description (once for the keywords, once with the 8 retrieved excerpts for the report) is sent to Gemini. The car details stay in the app and the PDF.
 - Uploads are capped at 30 MB.
 
 ## Limitations
 
-- **Retrieval is lexical (TF-IDF over character n-grams).** The Hebrew-to-English translation covers English manuals, but synonyms the manual doesn't use still won't match. Manuals in other languages aren't covered. Each diagnosis now makes two Gemini calls.
+- **Retrieval is lexical (TF-IDF over word and character n-grams).** The Hebrew-to-English keywords cover English manuals, but synonyms the manual doesn't use still won't match. Manuals in other languages aren't covered. Each diagnosis now makes two Gemini calls.
 - **Page numbers are PDF page positions** (page 1 = first page of the file). They can differ from the numbers printed in the manual.
 - **Scanned (image-only) PDFs** have no text to extract, and there's no OCR. Some Hebrew PDFs store their text in visual order and extract poorly.
-- The answer can only be as good as the 5 excerpts it gets, and the model can still make mistakes. It's a first direction, not a diagnosis.
+- The answer can only be as good as the 8 excerpts it gets, and the model can still make mistakes. It's a first direction, not a diagnosis.
 - The model is pinned to `gemini-3.5-flash` (`GEMINI_MODEL` in `rag.py`). Google retires old models (and may close them to new keys while they are still listed), so if you get a 404 "model not found", list what your key can use with `genai.Client(api_key=...).models.list()` and update that constant.
 - On Gemini's free tier, Google may use prompts and responses to improve its products. Use a paid key for anything sensitive.
 - State lives in the browser session: refreshing the page means uploading the manual again.
