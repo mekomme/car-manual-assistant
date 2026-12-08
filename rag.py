@@ -1,4 +1,5 @@
 """Manual PDF -> page chunks -> TF-IDF top-k -> grounded answer from Gemini. Everything stays in memory."""
+from functools import lru_cache
 from io import BytesIO
 
 from pypdf import PdfReader
@@ -84,11 +85,19 @@ TRANSLATE_PROMPT = (
 )
 
 
+@lru_cache(maxsize=4)
+def _client(api_key: str):
+    """One client per key, reused for every call. The cache keeps it referenced: a genai.Client closes its
+    HTTP connection when it is garbage-collected, which broke `genai.Client(...).models.generate_content(...)`."""
+    from google import genai  # imported here so the offline tests never load the SDK
+
+    return genai.Client(api_key=api_key)
+
+
 def _gemini(api_key: str, system_prompt: str, text: str) -> str:
-    from google import genai  # imported here so the tests never load the SDK
     from google.genai import types
 
-    response = genai.Client(api_key=api_key).models.generate_content(
+    response = _client(api_key).models.generate_content(
         model=GEMINI_MODEL, contents=text, config=types.GenerateContentConfig(system_instruction=system_prompt)
     )
     if not response.text:

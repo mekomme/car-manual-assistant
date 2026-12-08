@@ -1,6 +1,7 @@
 """Chunking, retrieval and PDF generation. No network and no API calls."""
 from datetime import date
 from io import BytesIO
+from types import SimpleNamespace
 
 from fpdf import FPDF
 from pypdf import PdfReader
@@ -50,6 +51,46 @@ def test_retrieval_ranks_the_relevant_page_first():
     assert rag.search(rag.build_index(english_manual), english_manual, query)[0]["page"] == 63
     assert rag.search_query("engine won't start", "engine won't start") == "engine won't start"
     assert rag.has_hebrew(problem) and not rag.has_hebrew("engine won't start")
+
+
+def test_gemini_client_stays_open_across_calls(monkeypatch):
+    from google import genai
+
+    class Transport:
+        closed = False
+
+    class FakeModels:
+        def __init__(self, transport):
+            self.transport = transport
+
+        def generate_content(self, *, model, contents, config):
+            if self.transport.closed:
+                raise RuntimeError("Cannot send a request, as the client has been closed.")
+            translating = "Translate" in config.system_instruction
+            return SimpleNamespace(text="The car won't start" if translating else "## סיכום התקלה\nמצבר חלש (עמ' 2).")
+
+    transports = []  # keep only the transports: a reference to the client itself would hide the bug
+
+    class FakeClient:
+        def __init__(self, api_key):
+            self.transport = Transport()
+            self.models = FakeModels(self.transport)
+            transports.append(self.transport)
+
+        def __del__(self):  # like genai.Client: closes its HTTP client when garbage-collected
+            self.transport.closed = True
+
+    monkeypatch.setattr(genai, "Client", FakeClient)
+    rag._client.cache_clear()
+    try:
+        english = rag.translate_to_english("test-key", "הרכב לא מניע")
+        report = rag.ask_gemini("test-key", "הרכב לא מניע", [{"page": 2, "text": "battery"}])
+    finally:
+        rag._client.cache_clear()
+
+    assert english == "The car won't start"
+    assert report.startswith("## סיכום התקלה") and report.endswith(rag.DISCLAIMER)
+    assert len(transports) == 1  # one client, reused for both calls
 
 
 def test_pdf_is_a_single_hebrew_page():
