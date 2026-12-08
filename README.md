@@ -62,7 +62,17 @@ The app reads `GEMINI_API_KEY` from `.env` when it runs locally, and from `st.se
 
 ## Screenshots
 
-_Placeholder: add `docs/form.png` (inputs), `docs/report.png` (report and excerpts) and `docs/pdf.png` (the garage PDF)._
+### 1. The app: inputs, excerpts and report
+
+_Screenshot coming soon: save it as `docs/app.png` and uncomment the line below._
+
+<!-- ![The app: car details, manual upload, excerpts and the Hebrew report](docs/app.png) -->
+
+### 2. The PDF report for the garage
+
+_Screenshot coming soon: save it as `docs/report-pdf.png` and uncomment the line below._
+
+<!-- ![One-page Hebrew PDF report for the garage](docs/report-pdf.png) -->
 
 ## Security and privacy
 
