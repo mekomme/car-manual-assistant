@@ -1,0 +1,68 @@
+"""Chunking, retrieval and PDF generation. No network and no API calls."""
+from datetime import date
+from io import BytesIO
+
+from fpdf import FPDF
+from pypdf import PdfReader
+
+import rag
+from report_pdf import build_pdf
+
+
+def test_chunking_keeps_page_numbers_and_size():
+    pdf = FPDF()
+    pdf.set_font("Helvetica", size=10)
+    for word in ("brakes", "battery"):
+        pdf.add_page()
+        pdf.multi_cell(0, 5, f"{word} " * 300)
+
+    pages = rag.extract_pages(bytes(pdf.output()))
+    chunks = rag.chunk_pages(pages)
+
+    assert [number for number, _ in pages] == [1, 2]
+    assert len(chunks) > 2 and all(len(chunk["text"]) <= rag.CHUNK_CHARS for chunk in chunks)
+    assert all(chunk["page"] == (1 if "brakes" in chunk["text"] else 2) for chunk in chunks)
+    assert sum(chunk["text"].split().count("brakes") for chunk in chunks) == 300  # no words lost
+
+
+def test_retrieval_ranks_the_relevant_page_first():
+    chunks = [
+        {"page": 12, "text": "נורית אזהרת הבלמים דולקת: בדקו את מפלס נוזל הבלמים ואת בלם החניה."},
+        {"page": 40, "text": "החלפת מגב השמשה הקדמית: הרימו את זרוע המגב ושחררו את התפס."},
+        {"page": 77, "text": "המצבר חלש: הרכב לא מניע ונשמעים קליקים. יש להטעין את המצבר או להתניע בעזרת כבלים."},
+        {"page": 90, "text": "לחץ האוויר המומלץ בצמיגים מופיע על מדבקה בפתח דלת הנהג."},
+    ]
+    index = rag.build_index(chunks)
+
+    hits = rag.search(index, chunks, "הרכב לא מניע ושומעים קליקים")
+
+    assert hits[0]["page"] == 77 and len(hits) <= rag.TOP_K
+    assert '<excerpt page="77">' in rag.build_prompt("הרכב לא מניע", hits)
+    assert rag.search(index, chunks, "zzzz qqqq") == []  # nothing relevant -> nothing sent to Gemini
+
+    # Hebrew question + its English translation finds the page in an English manual
+    english_manual = [
+        {"page": 5, "text": "Wiper blades: lift the wiper arm and release the clip."},
+        {"page": 63, "text": "If the engine does not start and you hear clicking, the battery may be discharged."},
+    ]
+    problem = "הרכב לא מניע ושומעים קליקים"
+    query = rag.search_query(problem, "The car won't start and I hear clicking")
+    assert rag.search(rag.build_index(english_manual), english_manual, query)[0]["page"] == 63
+    assert rag.search_query("engine won't start", "engine won't start") == "engine won't start"
+    assert rag.has_hebrew(problem) and not rag.has_hebrew("engine won't start")
+
+
+def test_pdf_is_a_single_hebrew_page():
+    report = "\n".join(
+        ["## סיכום התקלה", "המצבר חלש (עמ' 77).", "## סיבות אפשריות"]
+        + ["- מצבר ישן או ריק, או מגעים רופפים בקטבים (עמ' 77)"] * 40  # long enough to force the font to shrink
+        + ["## מקורות", '- עמ\' 77: "יש להטעין את המצבר"', rag.DISCLAIMER]
+    )
+
+    data = build_pdf("Toyota Corolla 2018", "הרכב לא מניע בבוקר", report, date(2026, 12, 8))
+
+    reader = PdfReader(BytesIO(data))
+    text = reader.pages[0].extract_text()
+    assert data.startswith(b"%PDF") and len(reader.pages) == 1
+    assert "Corolla" in text and "2026" in text
+    assert any("א" <= char <= "ת" for char in text)  # Hebrew glyphs are really embedded

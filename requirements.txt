@@ -1,0 +1,7 @@
+streamlit~=1.68
+pypdf[crypto]~=7.3
+scikit-learn~=1.9
+google-genai~=3.8
+fpdf2~=2.9
+uharfbuzz~=0.57
+python-dotenv~=1.2

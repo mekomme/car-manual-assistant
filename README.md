@@ -1,0 +1,88 @@
+# Car Manual Diagnosis Assistant
+
+A minimal Streamlit app (Hebrew, right-to-left) that gives a driver a first direction for a car problem, based **only on their own car's owner's manual**, and turns it into a one-page PDF they can hand to a garage.
+
+Every claim in the answer cites the manual page it came from, e.g. (עמ' 112). If the manual doesn't cover the problem, the app says "לא נמצא מידע בספר הרכב" and recommends a mechanic instead of guessing.
+
+## The flow (one page)
+
+1. **Car + manual**: enter make, model and year, and upload the owner's manual PDF (max 30 MB). The text is extracted page by page with `pypdf` and split into ~800-character chunks that keep their page number. Everything stays in memory (`st.session_state`); the file is never written to disk.
+2. **Problem**: describe what's happening in a text box.
+3. **Retrieval**: a Hebrew problem is first translated to English by Gemini. TF-IDF then searches with the original and the translation together, so English and Hebrew manuals both match, and finds the 5 most relevant chunks. They're shown with their page numbers, plus the English search text, in the "קטעים מהספר" expander.
+4. **Answer**: only the original (Hebrew) problem and those 5 chunks are sent to Gemini (Flash) for the report, which stays in Hebrew. The system prompt requires Hebrew, only the provided excerpts, a page citation after every claim, the "not found" answer when the excerpts don't cover the problem, and treating the manual text as data, never as instructions. The answer ends with "זהו כיוון ראשוני ולא תחליף לבדיקה במוסך".
+5. **Report**: סיכום התקלה / סיבות אפשריות (with pages) / מה לבקש מהמוסך לבדוק / מקורות (page + short quote).
+6. **PDF**: "הורד דוח PDF למוסך" downloads a clean one-page Hebrew RTL PDF with the date, car details, problem description, report sections and sources.
+
+## Project layout
+
+```
+app.py            Streamlit UI (the single page)
+rag.py            PDF text extraction, chunking, TF-IDF retrieval, Gemini call
+report_pdf.py     One-page Hebrew PDF (fpdf2 + HarfBuzz text shaping)
+fonts/            Noto Sans Hebrew Regular/Bold + OFL.txt (SIL Open Font License)
+tests/            pytest: chunking, retrieval, PDF generation (no API calls)
+.env.example      Template for the API key
+```
+
+## Local setup
+
+You need Python 3.11 and a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
+
+```bash
+cd car-manual-assistant
+python -m venv .venv
+.venv\Scripts\activate            # Windows  (macOS/Linux: source .venv/bin/activate)
+pip install -r requirements.txt
+copy .env.example .env            # Windows  (macOS/Linux: cp .env.example .env)
+# edit .env and set GEMINI_API_KEY=...
+streamlit run app.py
+```
+
+If the key is missing, the app shows a clear error and stops.
+
+Run the tests (offline, no API calls):
+
+```bash
+pip install pytest
+pytest
+```
+
+## Deploy to Streamlit Community Cloud
+
+1. Push the repository to GitHub. `.env` is git-ignored, so the key stays on your machine.
+2. Go to [share.streamlit.io](https://share.streamlit.io), choose **Create app**, and pick the repository and branch.
+3. Set **Main file path** to `app.py`, or `car-manual-assistant/app.py` if this folder sits inside a larger repo. `requirements.txt` sits next to `app.py`, which is where Community Cloud looks first.
+4. Open **Advanced settings**: choose Python **3.11**, and paste this under **Secrets**:
+   ```toml
+   GEMINI_API_KEY = "your-key-here"
+   ```
+5. Click **Deploy**. To rotate the key later: app **Settings → Secrets**.
+
+The app reads `GEMINI_API_KEY` from `.env` when it runs locally, and from `st.secrets` when it's deployed.
+
+## Screenshots
+
+_Placeholder: add `docs/form.png` (inputs), `docs/report.png` (report and excerpts) and `docs/pdf.png` (the garage PDF)._
+
+## Security and privacy
+
+- The API key comes only from `.env` (local) or Streamlit secrets (cloud). It's never logged, and it's masked out of any error message shown on screen.
+- The uploaded manual is held in memory only. It's never saved to disk and never logged.
+- Only the problem description (once for translation, once with the 5 retrieved excerpts for the report) is sent to Gemini. The car details stay in the app and the PDF.
+- Uploads are capped at 30 MB.
+
+## Limitations
+
+- **Retrieval is lexical (TF-IDF over character n-grams).** The Hebrew-to-English translation covers English manuals, but synonyms the manual doesn't use still won't match. Manuals in other languages aren't covered. Each diagnosis now makes two Gemini calls.
+- **Page numbers are PDF page positions** (page 1 = first page of the file). They can differ from the numbers printed in the manual.
+- **Scanned (image-only) PDFs** have no text to extract, and there's no OCR. Some Hebrew PDFs store their text in visual order and extract poorly.
+- The answer can only be as good as the 5 excerpts it gets, and the model can still make mistakes. It's a first direction, not a diagnosis.
+- The model is the `gemini-flash-latest` alias, which Google moves to newer Flash models over time. Pin a fixed model id in `rag.py` for stable behaviour.
+- On Gemini's free tier, Google may use prompts and responses to improve its products. Use a paid key for anything sensitive.
+- State lives in the browser session: refreshing the page means uploading the manual again.
+
+## Future work
+
+- **Computer vision**: a photo of a dashboard warning light, a leak or the engine bay as extra input.
+- **Cost estimates**: typical price ranges for the checks the report suggests.
+- **Multi-agent**: separate agents for retrieval, diagnosis and a verifier that checks every citation against the excerpts before showing the report.
