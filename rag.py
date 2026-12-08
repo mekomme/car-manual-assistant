@@ -5,8 +5,8 @@ from io import BytesIO
 from pypdf import PdfReader
 from sklearn.feature_extraction.text import TfidfVectorizer
 
-# Alias that Google keeps pointed at its newest Flash model; pin a fixed id (e.g. "gemini-3.5-flash") for stable output.
-GEMINI_MODEL = "gemini-flash-latest"
+# Pinned, stable Flash model. To see what your key can use: genai.Client(api_key=...).models.list()
+GEMINI_MODEL = "gemini-3.5-flash"
 CHUNK_CHARS = 800
 TOP_K = 5
 NOT_FOUND = "לא נמצא מידע בספר הרכב"

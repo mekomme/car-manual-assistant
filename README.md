@@ -87,7 +87,7 @@ _Screenshot coming soon: save it as `docs/report-pdf.png` and uncomment the line
 - **Page numbers are PDF page positions** (page 1 = first page of the file). They can differ from the numbers printed in the manual.
 - **Scanned (image-only) PDFs** have no text to extract, and there's no OCR. Some Hebrew PDFs store their text in visual order and extract poorly.
 - The answer can only be as good as the 5 excerpts it gets, and the model can still make mistakes. It's a first direction, not a diagnosis.
-- The model is the `gemini-flash-latest` alias, which Google moves to newer Flash models over time. Pin a fixed model id in `rag.py` for stable behaviour.
+- The model is pinned to `gemini-3.5-flash` (`GEMINI_MODEL` in `rag.py`). Google retires old models (and may close them to new keys while they are still listed), so if you get a 404 "model not found", list what your key can use with `genai.Client(api_key=...).models.list()` and update that constant.
 - On Gemini's free tier, Google may use prompts and responses to improve its products. Use a paid key for anything sensitive.
 - State lives in the browser session: refreshing the page means uploading the manual again.
 
