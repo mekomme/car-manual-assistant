@@ -1,0 +1,13 @@
+[theme]
+base = "dark"
+primaryColor = "#14B8A6"
+backgroundColor = "#0B1117"
+secondaryBackgroundColor = "#161D26"
+textColor = "#E6EDF3"
+borderColor = "#243041"
+baseRadius = "0.75rem"
+buttonRadius = "0.75rem"
+font = "'Segoe UI', Rubik, system-ui, -apple-system, Arial, sans-serif"
+
+[client]
+toolbarMode = "minimal"

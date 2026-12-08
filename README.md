@@ -22,6 +22,7 @@ report_pdf.py     One-page Hebrew PDF (fpdf2 + HarfBuzz text shaping)
 fonts/            Noto Sans Hebrew Regular/Bold + OFL.txt (SIL Open Font License)
 tests/            pytest: chunking, retrieval, PDF generation (no API calls)
 .env.example      Template for the API key
+.streamlit/      config.toml: dark theme with teal accents
 ```
 
 ## Local setup
